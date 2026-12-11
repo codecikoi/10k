@@ -1,0 +1,112 @@
+import SwiftUI
+
+struct SliderSpec: Identifiable {
+    let title: String
+    let keyPath: WritableKeyPath<Adjustments, Double>
+    var range: ClosedRange<Double> = -100...100
+    var format: SliderFormat = .integer
+    var track: [Color] = []
+
+    var id: String { title }
+}
+
+extension AdjustmentGroup {
+    var sliders: [SliderSpec] {
+        switch self {
+        case .light:
+            [
+                SliderSpec(title: "Экспозиция", keyPath: \.exposure, range: -3...3, format: .exposure),
+                SliderSpec(title: "Контраст", keyPath: \.contrast),
+                SliderSpec(title: "Света", keyPath: \.highlights),
+                SliderSpec(title: "Тени", keyPath: \.shadows),
+                SliderSpec(title: "Белые", keyPath: \.whites),
+                SliderSpec(title: "Чёрные", keyPath: \.blacks),
+            ]
+        case .color:
+            [
+                SliderSpec(title: "Температура", keyPath: \.temperature, track: [Palette.cool, Palette.warm]),
+                SliderSpec(title: "Оттенок", keyPath: \.tint, track: [Palette.green, Palette.magenta]),
+                SliderSpec(title: "Красочность", keyPath: \.vibrance),
+                SliderSpec(title: "Насыщенность", keyPath: \.saturation),
+            ]
+        case .hsl:
+            []
+        }
+    }
+}
+
+struct AdjustmentPanel: View {
+    @Bindable var model: EditorModel
+
+    var body: some View {
+        VStack(spacing: 4) {
+            PanelHeader(model: model)
+            ScrollView {
+                VStack(spacing: 10) {
+                    if model.group == .hsl {
+                        HSLPanel(model: model)
+                    } else {
+                        ForEach(model.group.sliders) { spec in
+                            AdjustmentSlider(
+                                title: spec.title,
+                                value: $model.adjustments[dynamicMember: spec.keyPath],
+                                range: spec.range,
+                                format: spec.format,
+                                track: spec.track,
+                                onCommit: model.commit
+                            )
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+}
+
+private struct PanelHeader: View {
+    let model: EditorModel
+
+    var body: some View {
+        HStack {
+            Text(model.group == .hsl ? "HSL · \(model.band.title)" : model.group.title)
+                .font(.subheadline.weight(.semibold))
+            Spacer()
+            Button("Сбросить", action: model.resetGroup)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .disabled(model.adjustments.isNeutral(in: model.group))
+        }
+        .padding(.horizontal, 20)
+        .frame(height: 30)
+    }
+}
+
+struct GroupTabs: View {
+    @Binding var selection: AdjustmentGroup
+    let adjustments: Adjustments
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(AdjustmentGroup.allCases) { group in
+                Button {
+                    selection = group
+                } label: {
+                    VStack(spacing: 4) {
+                        Text(group.title)
+                            .font(.subheadline.weight(selection == group ? .semibold : .regular))
+                            .foregroundStyle(selection == group ? .primary : .secondary)
+                        Circle()
+                            .fill(adjustments.isNeutral(in: group) ? Color.clear : Color.white)
+                            .frame(width: 4, height: 4)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}

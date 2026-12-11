@@ -130,7 +130,13 @@ private struct EmptyState: View {
     var body: some View {
         VStack(spacing: 14) {
             Spacer()
-            Text("PLACED Studio")
+            Image("Logo")
+                .resizable()
+                .frame(width: 96, height: 96)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .accessibilityHidden(true)
+                .padding(.bottom, 6)
+            Text("10K")
                 .font(.system(size: 34, weight: .semibold))
             Text("Цвет фона отдельно от человека")
                 .foregroundStyle(.secondary)

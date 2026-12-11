@@ -1,4 +1,6 @@
-# PLACED Studio, прототип v0.1
+# 10K, версия 1.0
+
+Раньше назывался PLACED Studio. Внутренние имена (проект, таргет, схема) остались `PlacedStudio`.
 
 Нативный фоторедактор для iPhone. Главная функция: цветокоррекция фона
 отдельно от человека. Можно убрать зелень только с фона, а зелёная куртка
@@ -57,10 +59,16 @@ Metal Toolchain: ни на Mac, ни в облаке.
 ## Сборка на Mac
 
 1. Открыть `PlacedStudio.xcodeproj` в Xcode.
-2. Target PlacedStudio, вкладка Signing & Capabilities, в поле Team выбрать свой Apple ID.
+2. Команда (`82Z8PVTNP5`) и Bundle ID (`com.codecikoi.tenk`) уже указаны. Для сборки на телефон
+   с другого Apple ID поменять их в Target PlacedStudio → Signing & Capabilities.
 3. Подключить iPhone и нажать Run.
 
 С бесплатным Apple ID подпись действует 7 дней, потом нужно снова нажать Run.
+
+## Публикация в TestFlight
+
+Пошагово в `TESTFLIGHT.md`. Коротко: завести приложение в App Store Connect, потом
+запустить `scripts/testflight.sh`.
 
 ## Сборка с Windows через Codemagic
 

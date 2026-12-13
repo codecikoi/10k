@@ -1,5 +1,5 @@
 #!/bin/bash
-# Собирает 10K и отправляет сборку в App Store Connect, откуда она попадает в TestFlight.
+# Собирает PHOTOLOX и отправляет сборку в App Store Connect, откуда она попадает в TestFlight.
 #
 #   scripts/testflight.sh          архив, подпись и выгрузка в App Store Connect
 #   scripts/testflight.sh --ipa    только подписанный IPA в build/export, без выгрузки
@@ -21,7 +21,7 @@ case "${1:-}" in
 esac
 
 build_number="${BUILD_NUMBER:-$(date +%s)}"
-archive=build/10K.xcarchive
+archive=build/PHOTOLOX.xcarchive
 export_dir=build/export
 options=build/ExportOptions.plist
 
@@ -38,10 +38,10 @@ mkdir -p build
 cp scripts/ExportOptions.plist "$options"
 plutil -replace destination -string "$mode" "$options"
 
-echo "Архив 10K, сборка $build_number"
+echo "Архив PHOTOLOX, сборка $build_number"
 xcodebuild archive \
-  -project PlacedStudio.xcodeproj \
-  -scheme PlacedStudio \
+  -project PHOTOLOX.xcodeproj \
+  -scheme PHOTOLOX \
   -configuration Release \
   -destination 'generic/platform=iOS' \
   -archivePath "$archive" \

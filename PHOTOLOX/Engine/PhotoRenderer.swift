@@ -44,7 +44,7 @@ final class PhotoRenderer: Sendable {
         context = CIContext(mtlDevice: device, options: [
             .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!,
             .workingFormat: CIFormat.RGBAh,
-            .name: "PlacedStudio",
+            .name: "PHOTOLOX",
         ])
     }
 

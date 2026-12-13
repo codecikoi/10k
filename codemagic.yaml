@@ -1,6 +1,6 @@
 workflows:
   unsigned-ipa:
-    name: 10K, IPA для Sideloadly
+    name: PHOTOLOX, IPA для Sideloadly
     instance_type: mac_mini_m2
     max_build_duration: 20
     environment:
@@ -9,8 +9,8 @@ workflows:
       - name: Сборка без подписи
         script: |
           xcodebuild \
-            -project PlacedStudio.xcodeproj \
-            -scheme PlacedStudio \
+            -project PHOTOLOX.xcodeproj \
+            -scheme PHOTOLOX \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -21,9 +21,9 @@ workflows:
             build
       - name: Упаковка IPA
         script: |
-          rm -rf Payload PlacedStudio.ipa
+          rm -rf Payload PHOTOLOX.ipa
           mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/PlacedStudio.app Payload/
-          zip -qr PlacedStudio.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/PHOTOLOX.app Payload/
+          zip -qr PHOTOLOX.ipa Payload
     artifacts:
-      - PlacedStudio.ipa
+      - PHOTOLOX.ipa

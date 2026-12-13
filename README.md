@@ -1,6 +1,8 @@
-# 10K, версия 1.0
+# PHOTOLOX, версия 1.0.0
 
-Раньше назывался PLACED Studio. Внутренние имена (проект, таргет, схема) остались `PlacedStudio`.
+Раньше назывался PLACED Studio, потом 10K. Проект, таргет, схема и папка с кодом называются
+`PHOTOLOX`, точка входа `PhotoloxApp`. Bundle ID остался `com.codecikoi.tenk`: в App Store
+Connect он закреплён за приложением и не меняется.
 
 Нативный фоторедактор для iPhone. Главная функция: цветокоррекция фона
 отдельно от человека. Можно убрать зелень только с фона, а зелёная куртка
@@ -24,7 +26,7 @@
 ## Как устроено
 
 ```
-PlacedStudio/
+PHOTOLOX/
   Model/Adjustments.swift      настройки зон: свет, цвет, 8 полос HSL
   Engine/DevelopShader.swift   Metal-шейдер цветокоррекции
   Engine/DevelopFilter.swift   подключение шейдера к Core Image
@@ -58,9 +60,9 @@ Metal Toolchain: ни на Mac, ни в облаке.
 
 ## Сборка на Mac
 
-1. Открыть `PlacedStudio.xcodeproj` в Xcode.
+1. Открыть `PHOTOLOX.xcodeproj` в Xcode.
 2. Команда (`82Z8PVTNP5`) и Bundle ID (`com.codecikoi.tenk`) уже указаны. Для сборки на телефон
-   с другого Apple ID поменять их в Target PlacedStudio → Signing & Capabilities.
+   с другого Apple ID поменять их в Target PHOTOLOX → Signing & Capabilities.
 3. Подключить iPhone и нажать Run.
 
 С бесплатным Apple ID подпись действует 7 дней, потом нужно снова нажать Run.
@@ -75,7 +77,7 @@ Metal Toolchain: ни на Mac, ни в облаке.
 1. Положить проект в приватный git-репозиторий: Codemagic берёт код только из git.
 2. В Codemagic добавить приложение из этого репозитория и запустить workflow
    `unsigned-ipa` из `codemagic.yaml`.
-3. Скачать `PlacedStudio.ipa` из артефактов сборки.
+3. Скачать `PHOTOLOX.ipa` из артефактов сборки.
 4. В Sideloadly подключить iPhone, перетащить IPA, войти своим Apple ID и нажать Start.
 5. На iPhone включить «Настройки → Конфиденциальность и безопасность → Режим
    разработчика», затем в «Основные → VPN и управление устройством» доверять своему Apple ID.

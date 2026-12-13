@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct PlacedStudioApp: App {
+struct PhotoloxApp: App {
     @State private var model = EditorModel()
 
     var body: some Scene {

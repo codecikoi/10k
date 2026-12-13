@@ -136,7 +136,7 @@ private struct EmptyState: View {
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .accessibilityHidden(true)
                 .padding(.bottom, 6)
-            Text("10K")
+            Text("PHOTOLOX")
                 .font(.system(size: 34, weight: .semibold))
             Text("Цвет фона отдельно от человека")
                 .foregroundStyle(.secondary)

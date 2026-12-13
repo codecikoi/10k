@@ -1,27 +1,28 @@
-# 10K в TestFlight
+# PHOTOLOX в TestFlight
 
 ## Что уже настроено в проекте
 
-- Название на экране телефона: «10K». Иконка сделана из логотипа: 1024×1024, без прозрачности,
+- Название на экране телефона: «PHOTOLOX». Иконка сделана из логотипа: 1024×1024, без прозрачности,
   как требует App Store. Логотип стоит и на стартовом экране.
 - Bundle ID `com.codecikoi.tenk`, команда `82Z8PVTNP5` (Zoir Ibragimov), подпись автоматическая.
-- Версия 1.0. Номер сборки при выгрузке ставит скрипт.
+- Версия 1.0.0. Номер сборки при выгрузке ставит скрипт.
 - `ITSAppUsesNonExemptEncryption = NO`: вопрос про шифрование при каждой сборке не появится.
 - Есть оба описания доступа к галерее и `PrivacyInfo.xcprivacy`: приложение ничего не собирает
   и не отслеживает.
 - Только iPhone, только портрет, iOS 17+.
 
-Внутри проекта имена прежние: `PlacedStudio.xcodeproj`, таргет и схема `PlacedStudio`. Swift-модуль
-не может называться с цифры, поэтому «10K» задан только как отображаемое имя.
+Проект `PHOTOLOX.xcodeproj`, таргет и схема `PHOTOLOX`, приложение собирается в `PHOTOLOX.app`.
+Bundle ID `com.codecikoi.tenk` остался со времён имени 10K: после создания записи в App Store
+Connect его не поменять, а пользователю он не виден.
 
 ## 1. Один раз: завести приложение в App Store Connect
 
 1. developer.apple.com → Certificates, Identifiers & Profiles → Identifiers → «+» → App IDs → App.
-   Explicit Bundle ID `com.codecikoi.tenk`, описание «10K». Дополнительные возможности не нужны.
+   Explicit Bundle ID `com.codecikoi.tenk`, описание «PHOTOLOX». Дополнительные возможности не нужны.
 2. appstoreconnect.apple.com → Apps → «+» → New App:
    - Platform: iOS.
-   - Name: имя в App Store, оно должно быть уникальным во всём магазине. «10K», скорее всего,
-     занято; тогда «10K Photo» или «10K — цвет фона». На домашнем экране всё равно будет «10K».
+   - Name: PHOTOLOX. Имя в App Store должно быть уникальным во всём магазине. Поменять его
+     можно позже: App Store Connect → App Information → Name.
    - Primary Language: Russian.
    - Bundle ID: `com.codecikoi.tenk`.
    - SKU: любое, например `tenk`.
@@ -69,7 +70,7 @@ ASC_KEY_PATH=~/keys/AuthKey_XXXX.p8 ASC_KEY_ID=XXXX ASC_ISSUER_ID=xxxxxxxx-... s
 
 Beta App Description:
 
-> 10K — фоторедактор, который правит цвет фона отдельно от человека. Человек на фото выделяется
+> PHOTOLOX — фоторедактор, который правит цвет фона отдельно от человека. Человек на фото выделяется
 > автоматически. Свет, цвет и HSL по 8 оттенкам можно настраивать для всего кадра, только для
 > человека или только для фона. Всё считается на телефоне, без интернета и регистрации.
 

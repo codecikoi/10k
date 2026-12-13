@@ -91,8 +91,13 @@ struct SubjectMask: Sendable {
 }
 
 enum SubjectMasker {
+    /// Сначала маска отдельных людей: она точнее обводит контур и не заливает узкие просветы
+    /// между частями тела, например фон под козырьком кепки у глаза, а край на волосах у неё
+    /// такой же мягкий. Person segmentation — запасной вариант, если та модель недоступна.
+    /// Если людей нет, ищется любой объект на переднем плане.
     static func detect(in image: CIImage) throws -> SubjectMask? {
-        let person = Result { try personMask(in: image) }
+        let person = Result { try personInstanceMask(in: image) }
+            .flatMapError { _ in Result { try personMask(in: image) } }
         if case .success(let mask?) = person {
             return SubjectMask(kind: .person, image: mask)
         }
@@ -104,6 +109,17 @@ enum SubjectMasker {
             throw error
         }
         return nil
+    }
+
+    private static func personInstanceMask(in image: CIImage) throws -> CIImage? {
+        let request = VNGeneratePersonInstanceMaskRequest()
+        let handler = VNImageRequestHandler(ciImage: image, options: [:])
+        try handler.perform([request])
+        guard let observation = request.results?.first, !observation.allInstances.isEmpty else {
+            return nil
+        }
+        let buffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler)
+        return CIImage(cvPixelBuffer: buffer, options: [.colorSpace: NSNull()])
     }
 
     private static func personMask(in image: CIImage) throws -> CIImage? {

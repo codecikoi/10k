@@ -1,4 +1,4 @@
-# PHOTOLOX, версия 1.0.0
+# PHOTOLOX, версия 1.0.1
 
 Раньше назывался PLACED Studio, потом 10K. Проект, таргет, схема и папка с кодом называются
 `PHOTOLOX`, точка входа `PhotoloxApp`. Bundle ID остался `com.codecikoi.tenk`: в App Store

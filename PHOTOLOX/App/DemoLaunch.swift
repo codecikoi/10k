@@ -1,12 +1,38 @@
 #if DEBUG
+import CoreGraphics
 import Foundation
 
 /// Отладочный запуск с готовым фото: в симуляторе PhotosPicker из терминала не нажать.
 ///
 ///     xcrun simctl launch booted com.codecikoi.tenk -demoPhoto /путь/к/фото.jpg -demoGroup hsl
 ///
-/// `-demoGroup` — light, color или hsl. В Release этого кода нет.
+/// - `-demoGroup` — light, color или hsl.
+/// - `-demoTool area` — новая область с мазком `-demoStroke x,y;x,y;…` (в долях фото)
+///   радиусом `-demoRadius` (в долях длинной стороны). `-demoErase x,y;x,y` стирает часть.
+/// - `-demoTab light|color|hsl` — открыть вкладку настроек вместо кисти.
+/// - `-demoSaturation -100` — насыщенность текущих ползунков.
+/// - `-demoApply` — применить область.
+/// - `-demoZoom 6 -demoFocus 0.5,0.4` — приближение к точке, `-demoTouch 0.5,0.4` — лупа.
+///
+/// В Release этого кода нет.
 enum DemoLaunch {
+    @MainActor
+    final class Canvas {
+        var zoom: CGFloat?
+        var focus: CGPoint?
+        var touch: CGPoint?
+        var isApplied = false
+    }
+
+    @MainActor
+    static let canvas: Canvas? = {
+        let canvas = Canvas()
+        canvas.zoom = argument("-demoZoom").flatMap(Double.init).map { CGFloat($0) }
+        canvas.focus = argument("-demoFocus").flatMap { points($0).first }
+        canvas.touch = argument("-demoTouch").flatMap { points($0).first }
+        return canvas.zoom == nil && canvas.touch == nil ? nil : canvas
+    }()
+
     @MainActor
     static func apply(to model: EditorModel) async {
         guard
@@ -14,9 +40,53 @@ enum DemoLaunch {
             let data = FileManager.default.contents(atPath: path)
         else { return }
         await model.load { data }
-        if let name = argument("-demoGroup"),
-           let group = AdjustmentGroup.allCases.first(where: { "\($0)" == name }) {
+        if let group = argument("-demoGroup").flatMap(group(named:)) {
             model.group = group
+        }
+        if argument("-demoTool") == "area" {
+            model.startArea()
+            let radius = argument("-demoRadius").flatMap(Double.init) ?? 0.04
+            let stroke = argument("-demoStroke").map(points) ?? [
+                CGPoint(x: 0.3, y: 0.35), CGPoint(x: 0.5, y: 0.3), CGPoint(x: 0.7, y: 0.4),
+            ]
+            draw(stroke, radius: radius, erases: false, on: model)
+            if let erase = argument("-demoErase").map(points) {
+                draw(erase, radius: radius / 2, erases: true, on: model)
+            }
+        }
+        if let tab = argument("-demoTab").flatMap(group(named:)) {
+            model.group = tab
+            model.isBrushTab = false
+        }
+        if let saturation = argument("-demoSaturation").flatMap(Double.init) {
+            model.adjustments.saturation = saturation
+            model.commit()
+        }
+        if ProcessInfo.processInfo.arguments.contains("-demoApply") {
+            model.applyArea()
+        }
+    }
+
+    @MainActor
+    private static func draw(_ stroke: [CGPoint], radius: Double, erases: Bool, on model: EditorModel) {
+        guard let first = stroke.first else { return }
+        model.brush.erases = erases
+        model.beginStroke(at: first, radius: radius)
+        for point in stroke.dropFirst() {
+            model.continueStroke(to: point)
+        }
+        model.endStroke()
+        model.brush.erases = false
+    }
+
+    private static func group(named name: String) -> AdjustmentGroup? {
+        AdjustmentGroup.allCases.first { "\($0)" == name }
+    }
+
+    private static func points(_ text: String) -> [CGPoint] {
+        text.split(separator: ";").compactMap { pair in
+            let values = pair.split(separator: ",").compactMap { Double($0) }
+            return values.count == 2 ? CGPoint(x: values[0], y: values[1]) : nil
         }
     }
 

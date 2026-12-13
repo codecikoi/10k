@@ -17,6 +17,16 @@ struct RegionPicker: View {
                     }
                     .disabled(region != .photo && !model.isSubjectReady)
                 }
+                // Не часть фото, а новая область: её рисуют пальцем.
+                RegionChip(
+                    title: "Кисть",
+                    systemImage: "paintbrush.pointed",
+                    isSelected: false,
+                    isEdited: !model.edit.areas.isEmpty,
+                    isBusy: false,
+                    action: model.startArea
+                )
+                .accessibilityLabel("Нарисовать область кистью")
             }
             if let notice {
                 Text(notice)
@@ -47,6 +57,7 @@ struct RegionPicker: View {
 
 private struct RegionChip: View {
     let title: String
+    var systemImage: String?
     let isSelected: Bool
     let isEdited: Bool
     let isBusy: Bool
@@ -60,6 +71,10 @@ private struct RegionChip: View {
                 if isBusy {
                     ProgressView()
                         .controlSize(.mini)
+                }
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.footnote)
                 }
                 Text(title)
                     .font(.subheadline.weight(isSelected ? .semibold : .regular))
@@ -75,5 +90,54 @@ private struct RegionChip: View {
             .opacity(isEnabled ? 1 : 0.4)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Шапка режима кисти вместо выбора части фото: отменить или применить.
+struct ToolHeader: View {
+    @Bindable var model: EditorModel
+
+    var body: some View {
+        ZStack {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+            HStack {
+                Button("Отмена", action: cancel)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 36)
+                Spacer()
+                Button(action: confirm) {
+                    Text(model.tool == .refine ? "Готово" : "Применить")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 16)
+                        .frame(height: 34)
+                        .background(Color.white, in: Capsule())
+                        .opacity(canConfirm ? 1 : 0.4)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canConfirm)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 36)
+    }
+
+    private var title: String {
+        model.tool == .refine ? "Маска: \(model.subjectTitle.lowercased())" : "Новая область"
+    }
+
+    /// Пустую область применять нечего.
+    private var canConfirm: Bool {
+        model.tool == .refine || !model.brushMask.isEmpty
+    }
+
+    private func cancel() {
+        model.tool == .refine ? model.cancelRefine() : model.cancelArea()
+    }
+
+    private func confirm() {
+        model.tool == .refine ? model.finishRefine() : model.applyArea()
     }
 }

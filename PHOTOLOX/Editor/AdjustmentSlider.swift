@@ -3,6 +3,8 @@ import SwiftUI
 enum SliderFormat {
     case integer
     case exposure
+    /// Целое без знака: для величин, у которых нет «минуса», как размер кисти.
+    case plain
 
     func text(for value: Double) -> String {
         switch self {
@@ -12,12 +14,14 @@ enum SliderFormat {
         case .exposure:
             guard value != 0 else { return "0.00" }
             return String(format: value > 0 ? "+%.2f" : "%.2f", value)
+        case .plain:
+            return "\(Int(value.rounded()))"
         }
     }
 
     func rounded(_ value: Double) -> Double {
         switch self {
-        case .integer: value.rounded()
+        case .integer, .plain: value.rounded()
         case .exposure: (value * 100).rounded() / 100
         }
     }
@@ -29,6 +33,8 @@ struct AdjustmentSlider: View {
     var range: ClosedRange<Double> = -100...100
     var format: SliderFormat = .integer
     var track: [Color] = []
+    /// Значение по умолчанию: к нему притягивает и возвращает двойной тап.
+    var neutral: Double = 0
     let onCommit: () -> Void
 
     @State private var width: CGFloat = 0
@@ -42,11 +48,11 @@ struct AdjustmentSlider: View {
                 Spacer()
                 Text(format.text(for: value))
                     .monospacedDigit()
-                    .foregroundStyle(value == 0 ? .secondary : .primary)
+                    .foregroundStyle(value == neutral ? .secondary : .primary)
             }
             .font(.footnote)
 
-            SliderTrack(value: value, range: range, track: track)
+            SliderTrack(value: value, range: range, track: track, neutral: neutral)
                 .frame(height: 24)
                 .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         }
@@ -55,7 +61,7 @@ struct AdjustmentSlider: View {
         .overlay {
             SliderGestureArea(onChanged: dragChanged, onEnded: dragEnded, onDoubleTap: reset)
         }
-        .sensoryFeedback(.selection, trigger: value == 0)
+        .sensoryFeedback(.selection, trigger: value == neutral)
     }
 
     private func dragChanged(_ translation: CGFloat) {
@@ -65,7 +71,7 @@ struct AdjustmentSlider: View {
         let span = range.upperBound - range.lowerBound
         let proposed = origin + Double(translation / width) * span
         let clamped = min(max(proposed, range.lowerBound), range.upperBound)
-        value = abs(clamped) < span * 0.012 ? 0 : format.rounded(clamped)
+        value = abs(clamped - neutral) < span * 0.012 ? neutral : format.rounded(clamped)
     }
 
     private func dragEnded() {
@@ -75,7 +81,7 @@ struct AdjustmentSlider: View {
     }
 
     private func reset() {
-        value = 0
+        value = neutral
         onCommit()
     }
 }
@@ -84,13 +90,14 @@ private struct SliderTrack: View {
     let value: Double
     let range: ClosedRange<Double>
     let track: [Color]
+    let neutral: Double
 
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let span = range.upperBound - range.lowerBound
             let thumbX = width * (value - range.lowerBound) / span
-            let centerX = width * (0 - range.lowerBound) / span
+            let centerX = width * (neutral - range.lowerBound) / span
 
             ZStack(alignment: .leading) {
                 Capsule()

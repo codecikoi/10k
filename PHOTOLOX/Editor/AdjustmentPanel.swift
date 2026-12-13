@@ -56,12 +56,16 @@ struct AdjustmentPanel: View {
             .accessibilityHidden(true)
             .overlay(alignment: .top) {
                 ScrollView {
-                    GroupSliders(
-                        group: model.group,
-                        adjustments: $model.adjustments,
-                        band: $model.band,
-                        onCommit: model.commit
-                    )
+                    if model.showsBrushControls {
+                        BrushControls(model: model)
+                    } else {
+                        GroupSliders(
+                            group: model.group,
+                            adjustments: $model.adjustments,
+                            band: $model.band,
+                            onCommit: model.commit
+                        )
+                    }
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicatorsFlash(trigger: model.group)
@@ -103,42 +107,80 @@ private struct PanelHeader: View {
 
     var body: some View {
         HStack {
-            Text(model.group == .hsl ? "HSL · \(model.band.title)" : model.group.title)
+            Text(title)
                 .font(.subheadline.weight(.semibold))
             Spacer()
-            Button("Сбросить", action: model.resetGroup)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .disabled(model.adjustments.isNeutral(in: model.group))
+            if model.showsBrushControls {
+                Button("Сбросить", action: model.clearBrush)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .disabled(model.brushMask.isEmpty)
+            } else {
+                Button("Сбросить", action: model.resetGroup)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .disabled(model.adjustments.isNeutral(in: model.group))
+            }
         }
         .padding(.horizontal, 20)
         .frame(height: 30)
     }
+
+    private var title: String {
+        if model.showsBrushControls { return "Кисть" }
+        return model.group == .hsl ? "HSL · \(model.band.title)" : model.group.title
+    }
 }
 
+/// Вкладки под панелью. У области первой идёт «Кисть»: сначала рисуют, потом настраивают.
 struct GroupTabs: View {
-    @Binding var selection: AdjustmentGroup
-    let adjustments: Adjustments
+    @Bindable var model: EditorModel
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(AdjustmentGroup.allCases) { group in
-                Button {
-                    selection = group
-                } label: {
-                    VStack(spacing: 4) {
-                        Text(group.title)
-                            .font(.subheadline.weight(selection == group ? .semibold : .regular))
-                            .foregroundStyle(selection == group ? .primary : .secondary)
-                        Circle()
-                            .fill(adjustments.isNeutral(in: group) ? Color.clear : Color.white)
-                            .frame(width: 4, height: 4)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Rectangle())
+            if model.tool == .area {
+                Tab(title: "Кисть", isSelected: model.isBrushTab, isEdited: !model.brushMask.isEmpty) {
+                    model.isBrushTab = true
                 }
-                .buttonStyle(.plain)
             }
+            ForEach(AdjustmentGroup.allCases) { group in
+                Tab(
+                    title: group.title,
+                    isSelected: !model.showsBrushControls && model.group == group,
+                    isEdited: !model.adjustments.isNeutral(in: group)
+                ) {
+                    model.group = group
+                    model.isBrushTab = false
+                }
+            }
+        }
+        // При правке маски настраивать нечего: вкладки скрыты, но место за ними остаётся,
+        // чтобы фото не прыгало.
+        .opacity(model.tool == .refine ? 0 : 1)
+        .allowsHitTesting(model.tool != .refine)
+        .sensoryFeedback(.selection, trigger: model.isBrushTab)
+    }
+
+    private struct Tab: View {
+        let title: String
+        let isSelected: Bool
+        let isEdited: Bool
+        let action: () -> Void
+
+        var body: some View {
+            Button(action: action) {
+                VStack(spacing: 4) {
+                    Text(title)
+                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                    Circle()
+                        .fill(isEdited ? Color.white : Color.clear)
+                        .frame(width: 4, height: 4)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 }

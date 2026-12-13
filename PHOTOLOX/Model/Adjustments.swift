@@ -107,6 +107,10 @@ struct Edit: Equatable, Codable, Sendable {
     var photo = Adjustments()
     var subject = Adjustments()
     var background = Adjustments()
+    /// Ручная правка маски человека: закрашенное добавляется к человеку, стёртое уходит в фон.
+    var subjectCorrection = BrushMask()
+    /// Применённые области, по порядку: каждая ложится поверх всего, что было до неё.
+    var areas: [AreaEdit] = []
 
     var isNeutral: Bool { self == Edit() }
 

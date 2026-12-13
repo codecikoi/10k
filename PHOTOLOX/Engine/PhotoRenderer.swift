@@ -7,6 +7,10 @@ import UniformTypeIdentifiers
 struct LoadedPhoto: Sendable {
     let data: Data
     let preview: CIImage
+    /// Оригинал в полном разрешении, уже раскодированный: из него рендерится приближенный кусок.
+    let original: CIImage
+
+    var pixelSize: CGSize { original.extent.size }
 }
 
 struct DetectedSubject: Sendable {
@@ -14,11 +18,48 @@ struct DetectedSubject: Sendable {
     let previews: [MaskEdge: CIImage]
 }
 
+/// Видимый на экране кусок фото при приближении.
+struct Viewport: Equatable, Sendable {
+    /// В долях от размера фото (0…1), начало в левом верхнем углу.
+    var rect: CGRect
+    /// Размер этого куска на экране в пикселях.
+    var pixelSize: CGSize
+}
+
+/// Резкий рендер приближенного куска из оригинала.
+struct DetailImage: Sendable {
+    let image: CGImage
+    let viewport: Viewport
+    /// Какой кусок фото на самом деле в картинке: края `viewport.rect`, округлённые до пикселей.
+    let rect: CGRect
+}
+
 struct RenderJob: Sendable {
-    let source: CIImage
+    enum Highlight: Equatable, Sendable {
+        case region(Region)
+        case draft
+    }
+
+    /// Чей мазок сейчас ведут пальцем: его последний мазок рисуется заново на каждом кадре.
+    enum Stroke: Equatable, Sendable {
+        case draft
+        case subjectCorrection
+    }
+
+    let photo: LoadedPhoto
     let subject: DetectedSubject?
     let edit: Edit
-    let highlightedRegion: Region?
+    /// Область, которую сейчас рисуют и настраивают: ещё не в `edit`.
+    let draft: AreaEdit?
+    let highlight: Highlight?
+    let stroke: Stroke?
+    let rendersPreview: Bool
+    let viewport: Viewport?
+}
+
+struct RenderResult: Sendable {
+    var preview: CGImage?
+    var detail: DetailImage?
 }
 
 struct EncodedPhoto: Sendable {
@@ -37,6 +78,7 @@ final class PhotoRenderer: Sendable {
 
     private let context: CIContext
     private let develop: DevelopFilter
+    private let brushes: BrushRasterizer
 
     init() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw RendererError.metalUnavailable }
@@ -46,6 +88,7 @@ final class PhotoRenderer: Sendable {
             .workingFormat: CIFormat.RGBAh,
             .name: "PHOTOLOX",
         ])
+        brushes = BrushRasterizer(context: context)
     }
 
     func loadPhoto(from data: Data) -> LoadedPhoto? {
@@ -56,10 +99,14 @@ final class PhotoRenderer: Sendable {
             .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1])
         let size = CGRect(x: 0, y: 0, width: floor(extent.width * scale), height: floor(extent.height * scale))
-        guard let preview = cached(scaled.cropped(to: size), format: .RGBAh, colorSpace: CGColorSpace.extendedLinearSRGB) else {
+        let upright = original.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+        guard
+            let preview = cached(scaled.cropped(to: size), format: .RGBAh, colorSpace: CGColorSpace.extendedLinearSRGB),
+            let decoded = cached(upright, format: .RGBA8, colorSpace: CGColorSpace.displayP3)
+        else {
             return nil
         }
-        return LoadedPhoto(data: data, preview: preview)
+        return LoadedPhoto(data: data, preview: preview, original: decoded)
     }
 
     func detectSubject(in preview: CIImage) throws -> DetectedSubject? {
@@ -76,21 +123,32 @@ final class PhotoRenderer: Sendable {
         return DetectedSubject(mask: mask, previews: previews)
     }
 
-    func render(_ job: RenderJob) -> CGImage? {
-        let mask = job.subject?.previews[MaskEdge(for: job.edit)]
-        var image = compose(job.source, mask: mask, edit: job.edit)
-        if let region = job.highlightedRegion, region != .photo, let mask {
-            image = highlight(region, of: image, mask: mask)
+    func render(_ job: RenderJob) -> RenderResult {
+        var result = RenderResult()
+        let displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        if job.rendersPreview {
+            let source = job.photo.preview
+            let geometry = BrushGeometry(frame: source.extent.size)
+            let mask = job.subject?.previews[MaskEdge(for: job.edit)]
+            let image = frame(source, subjectMask: mask, job: job, geometry: geometry)
+            result.preview = context.createCGImage(image, from: source.extent, format: .RGBA8, colorSpace: displayP3)
         }
-        return context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!)
+        if let viewport = job.viewport {
+            result.detail = detail(viewport, job: job, colorSpace: displayP3)
+        }
+        return result
     }
 
     func export(_ photo: LoadedPhoto, subject: SubjectMask?, edit: Edit) throws -> EncodedPhoto {
-        guard let original = CIImage(data: photo.data, options: [.applyOrientationProperty: true]) else {
+        guard let decoded = CIImage(data: photo.data, options: [.applyOrientationProperty: true]) else {
             throw RendererError.unreadablePhoto
         }
-        let mask = edit.separatesSubject ? subject.map { MaskEdge(for: edit).apply(to: $0.fitted(to: original)) } : nil
-        let output = compose(original, mask: mask, edit: edit).settingProperties(uprightProperties(of: original))
+        let original = decoded.transformed(by: CGAffineTransform(translationX: -decoded.extent.minX, y: -decoded.extent.minY))
+        let needsMask = edit.separatesSubject
+        let mask = needsMask ? subject.map { MaskEdge(for: edit).apply(to: $0.fitted(to: original)) } : nil
+        let geometry = BrushGeometry(frame: original.extent.size)
+        let output = compose(original, subjectMask: mask, edit: edit, draft: nil, geometry: geometry, masks: .export(brushes))
+            .settingProperties(uprightProperties(of: decoded))
         let colorSpace = CGColorSpace(name: CGColorSpace.displayP3)!
         let quality = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]
 
@@ -102,25 +160,102 @@ final class PhotoRenderer: Sendable {
         return EncodedPhoto(data: jpeg, type: .jpeg)
     }
 
-    private func compose(_ source: CIImage, mask: CIImage?, edit: Edit) -> CIImage {
-        let base = develop.apply(edit.photo, to: source)
-        guard let mask, edit.separatesSubject else { return base }
-        let subject = develop.apply(edit.subject, to: base)
-        let background = develop.apply(edit.background, to: base)
-        return subject.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputBackgroundImageKey: background,
-            kCIInputMaskImageKey: mask,
-        ])
+    /// Приближенный кусок из оригинала, в размер экрана. Маски строятся только для этого куска.
+    private func detail(_ viewport: Viewport, job: RenderJob, colorSpace: CGColorSpace) -> DetailImage? {
+        let original = job.photo.original
+        let size = original.extent.size
+        let left = max(0, Int((viewport.rect.minX * size.width).rounded(.down)))
+        let top = max(0, Int((viewport.rect.minY * size.height).rounded(.down)))
+        let right = min(Int(size.width), Int((viewport.rect.maxX * size.width).rounded(.up)))
+        let bottom = min(Int(size.height), Int((viewport.rect.maxY * size.height).rounded(.up)))
+        guard right > left, bottom > top else { return nil }
+        let crop = PixelRect(x: left, y: top, width: right - left, height: bottom - top)
+        let geometry = BrushGeometry(frame: size, crop: crop)
+
+        let mask = job.subject.map { MaskEdge(for: job.edit).apply(to: $0.mask.fitted(to: original)) }
+        let image = frame(original, subjectMask: mask, job: job, geometry: geometry)
+
+        let rect = geometry.imageRect
+        let scale = viewport.pixelSize.width / rect.width
+        let moved = image.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+        let scaled = scale < 1
+            ? moved.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1])
+            : moved.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let output = CGRect(x: 0, y: 0, width: (rect.width * scale).rounded(), height: (rect.height * scale).rounded())
+        guard let cgImage = context.createCGImage(scaled, from: output, format: .RGBA8, colorSpace: colorSpace) else {
+            return nil
+        }
+        let shown = CGRect(
+            x: CGFloat(crop.x) / size.width,
+            y: CGFloat(crop.y) / size.height,
+            width: CGFloat(crop.width) / size.width,
+            height: CGFloat(crop.height) / size.height
+        )
+        return DetailImage(image: cgImage, viewport: viewport, rect: shown)
     }
 
-    private func highlight(_ region: Region, of image: CIImage, mask: CIImage) -> CIImage {
-        let regionMask = region == .background ? mask.applyingFilter("CIColorInvert") : mask
+    /// Кадр для экрана: правки плюс подсветка того, что сейчас выделяют.
+    private func frame(_ source: CIImage, subjectMask: CIImage?, job: RenderJob, geometry: BrushGeometry) -> CIImage {
+        let masks = BrushSource.screen(brushes, stroke: job.stroke)
+        var image = compose(source, subjectMask: subjectMask, edit: job.edit, draft: job.draft, geometry: geometry, masks: masks)
+        switch job.highlight {
+        case .region(let region) where region != .photo:
+            if let subjectMask {
+                let mask = corrected(subjectMask, by: job.edit.subjectCorrection, geometry: geometry, masks: masks)
+                image = highlight(region == .background ? mask.applyingFilter("CIColorInvert") : mask, over: image)
+            }
+        case .draft:
+            if let draft = job.draft, let bounds = masks.bounds(of: draft.mask, kind: .draft, in: geometry) {
+                image = highlight(bounds.lower, over: image)
+            }
+        default:
+            break
+        }
+        return image
+    }
+
+    private func compose(
+        _ source: CIImage,
+        subjectMask: CIImage?,
+        edit: Edit,
+        draft: AreaEdit?,
+        geometry: BrushGeometry,
+        masks: BrushSource
+    ) -> CIImage {
+        var image = develop.apply(edit.photo, to: source)
+        if let subjectMask, edit.separatesSubject {
+            let mask = corrected(subjectMask, by: edit.subjectCorrection, geometry: geometry, masks: masks)
+            let subject = develop.apply(edit.subject, to: image)
+            let background = develop.apply(edit.background, to: image)
+            image = subject.applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: background,
+                kCIInputMaskImageKey: mask,
+            ])
+        }
+        // Области по порядку: каждая правит то, что получилось до неё.
+        var areas = edit.areas.map { ($0, RenderJob.Stroke?.none) }
+        if let draft { areas.append((draft, .draft)) }
+        for (area, kind) in areas where !area.adjustments.isNeutral {
+            guard let bounds = masks.bounds(of: area.mask, kind: kind, in: geometry) else { continue }
+            image = develop.apply(area.adjustments, to: image).applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: image,
+                kCIInputMaskImageKey: bounds.lower,
+            ])
+        }
+        return image
+    }
+
+    private func corrected(_ mask: CIImage, by correction: BrushMask, geometry: BrushGeometry, masks: BrushSource) -> CIImage {
+        masks.bounds(of: correction, kind: .subjectCorrection, in: geometry)?.applied(to: mask) ?? mask
+    }
+
+    private func highlight(_ mask: CIImage, over image: CIImage) -> CIImage {
         let tinted = CIImage(color: CIColor(red: 1, green: 0.12, blue: 0.28, alpha: 0.5))
             .cropped(to: image.extent)
             .composited(over: image)
         return tinted.applyingFilter("CIBlendWithMask", parameters: [
             kCIInputBackgroundImageKey: image,
-            kCIInputMaskImageKey: regionMask,
+            kCIInputMaskImageKey: mask,
         ])
     }
 
@@ -142,5 +277,20 @@ final class PhotoRenderer: Sendable {
             properties[kCGImagePropertyTIFFDictionary as String] = tiff
         }
         return properties
+    }
+}
+
+/// Откуда брать маски мазков: для экрана из кэша, для сохранения в полном разрешении мимо него.
+private enum BrushSource {
+    case screen(BrushRasterizer, stroke: RenderJob.Stroke?)
+    case export(BrushRasterizer)
+
+    func bounds(of mask: BrushMask, kind: RenderJob.Stroke?, in geometry: BrushGeometry) -> BrushBounds? {
+        switch self {
+        case .screen(let brushes, let stroke):
+            brushes.bounds(of: mask, in: geometry, isDrawing: kind != nil && kind == stroke)
+        case .export(let brushes):
+            brushes.exportBounds(of: mask, in: geometry)
+        }
     }
 }

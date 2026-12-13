@@ -41,12 +41,16 @@ private struct Workspace: View {
     var body: some View {
         VStack(spacing: 0) {
             EditorTopBar(model: model, selection: $selection)
-            PhotoCanvas(image: model.renderedImage, isLoading: model.isLoading, showsOriginal: $model.showsOriginal)
+            PhotoCanvas(model: model)
                 .id(model.photoID)
             VStack(spacing: 10) {
-                RegionPicker(model: model)
+                if model.tool == .adjust {
+                    RegionPicker(model: model)
+                } else {
+                    ToolHeader(model: model)
+                }
                 AdjustmentPanel(model: model)
-                GroupTabs(selection: $model.group, adjustments: model.adjustments)
+                GroupTabs(model: model)
             }
             .padding(.top, 14)
             .background(Palette.panel.ignoresSafeArea(edges: .bottom))
@@ -59,10 +63,11 @@ private struct EditorTopBar: View {
     @Binding var selection: PhotosPickerItem?
 
     var body: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 18) {
             PhotosPicker(selection: $selection, matching: .images) {
                 Image(systemName: "photo.on.rectangle")
             }
+            .disabled(isBrushing)
             .accessibilityLabel("Открыть другое фото")
             Button(action: model.undo) {
                 Image(systemName: "arrow.uturn.backward")
@@ -75,15 +80,22 @@ private struct EditorTopBar: View {
             .disabled(!model.canRedo)
             .accessibilityLabel("Повторить")
             Spacer()
-            Button {
-                model.showsMask.toggle()
-            } label: {
-                Image(systemName: model.showsMask ? "circle.lefthalf.filled.inverse" : "circle.lefthalf.filled")
-            }
-            .disabled(model.region == .photo || !model.isSubjectReady)
-            .accessibilityLabel("Показать маску")
-            ExportButton(status: model.exportStatus) {
-                Task { await model.export() }
+            if !isBrushing {
+                Button(action: model.startRefine) {
+                    Image(systemName: "paintbrush.pointed")
+                }
+                .disabled(!canEditMask)
+                .accessibilityLabel("Поправить маску кистью")
+                Button {
+                    model.showsMask.toggle()
+                } label: {
+                    Image(systemName: model.showsMask ? "circle.lefthalf.filled.inverse" : "circle.lefthalf.filled")
+                }
+                .disabled(!canEditMask)
+                .accessibilityLabel("Показать маску")
+                ExportButton(status: model.exportStatus) {
+                    Task { await model.export() }
+                }
             }
         }
         .font(.system(size: 18, weight: .medium))
@@ -91,6 +103,11 @@ private struct EditorTopBar: View {
         .padding(.horizontal, 20)
         .frame(height: 52)
     }
+
+    /// Пока рисуют кистью, «Отменить» и «Повторить» работают внутри неё, остальное недоступно.
+    private var isBrushing: Bool { model.tool != .adjust }
+
+    private var canEditMask: Bool { model.region != .photo && model.isSubjectReady }
 }
 
 private struct ExportButton: View {
@@ -112,6 +129,7 @@ private struct ExportButton: View {
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.black)
+            .fixedSize()
             .padding(.horizontal, 16)
             .frame(height: 34)
             .background(Color.white, in: Capsule())

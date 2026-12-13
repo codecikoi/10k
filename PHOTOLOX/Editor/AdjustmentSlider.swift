@@ -33,7 +33,6 @@ struct AdjustmentSlider: View {
 
     @State private var width: CGFloat = 0
     @State private var dragOrigin: Double?
-    @State private var isHorizontalDrag: Bool?
 
     var body: some View {
         VStack(spacing: 6) {
@@ -53,34 +52,31 @@ struct AdjustmentSlider: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            value = 0
-            onCommit()
+        .overlay {
+            SliderGestureArea(onChanged: dragChanged, onEnded: dragEnded, onDoubleTap: reset)
         }
-        .simultaneousGesture(drag)
         .sensoryFeedback(.selection, trigger: value == 0)
     }
 
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 4)
-            .onChanged { gesture in
-                if isHorizontalDrag == nil {
-                    isHorizontalDrag = abs(gesture.translation.width) > abs(gesture.translation.height)
-                }
-                guard isHorizontalDrag == true, width > 0 else { return }
-                let origin = dragOrigin ?? value
-                dragOrigin = origin
-                let span = range.upperBound - range.lowerBound
-                let proposed = origin + Double(gesture.translation.width / width) * span
-                let clamped = min(max(proposed, range.lowerBound), range.upperBound)
-                value = abs(clamped) < span * 0.012 ? 0 : format.rounded(clamped)
-            }
-            .onEnded { _ in
-                if isHorizontalDrag == true { onCommit() }
-                dragOrigin = nil
-                isHorizontalDrag = nil
-            }
+    private func dragChanged(_ translation: CGFloat) {
+        guard width > 0 else { return }
+        let origin = dragOrigin ?? value
+        dragOrigin = origin
+        let span = range.upperBound - range.lowerBound
+        let proposed = origin + Double(translation / width) * span
+        let clamped = min(max(proposed, range.lowerBound), range.upperBound)
+        value = abs(clamped) < span * 0.012 ? 0 : format.rounded(clamped)
+    }
+
+    private func dragEnded() {
+        guard dragOrigin != nil else { return }
+        dragOrigin = nil
+        onCommit()
+    }
+
+    private func reset() {
+        value = 0
+        onCommit()
     }
 }
 

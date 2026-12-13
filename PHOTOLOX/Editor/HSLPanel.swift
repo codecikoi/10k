@@ -1,36 +1,38 @@
 import SwiftUI
 
 struct HSLPanel: View {
-    @Bindable var model: EditorModel
+    @Binding var adjustments: Adjustments
+    @Binding var band: HueBand
+    let onCommit: () -> Void
 
     var body: some View {
-        let band = model.band
+        let current = band
         VStack(spacing: 10) {
-            BandSelector(selection: $model.band, adjustments: model.adjustments)
+            BandSelector(selection: $band, adjustments: adjustments)
                 .padding(.bottom, 4)
             AdjustmentSlider(
                 title: "Тон",
-                value: binding(\.[band].hue),
-                track: [band.previous.swatch, band.swatch, band.next.swatch],
-                onCommit: model.commit
+                value: binding(\.[current].hue),
+                track: [current.previous.swatch, current.swatch, current.next.swatch],
+                onCommit: onCommit
             )
             AdjustmentSlider(
                 title: "Насыщенность",
-                value: binding(\.[band].saturation),
-                track: [Color(white: 0.5), band.swatch],
-                onCommit: model.commit
+                value: binding(\.[current].saturation),
+                track: [Color(white: 0.5), current.swatch],
+                onCommit: onCommit
             )
             AdjustmentSlider(
                 title: "Яркость",
-                value: binding(\.[band].luminance),
-                track: [.black, band.swatch, .white],
-                onCommit: model.commit
+                value: binding(\.[current].luminance),
+                track: [.black, current.swatch, .white],
+                onCommit: onCommit
             )
         }
     }
 
     private func binding(_ keyPath: WritableKeyPath<Adjustments, Double>) -> Binding<Double> {
-        $model.adjustments[dynamicMember: keyPath]
+        $adjustments[dynamicMember: keyPath]
     }
 }
 

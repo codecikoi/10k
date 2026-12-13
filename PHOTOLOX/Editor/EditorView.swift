@@ -46,7 +46,6 @@ private struct Workspace: View {
             VStack(spacing: 10) {
                 RegionPicker(model: model)
                 AdjustmentPanel(model: model)
-                    .frame(height: 250)
                 GroupTabs(selection: $model.group, adjustments: model.adjustments)
             }
             .padding(.top, 14)

@@ -38,31 +38,63 @@ extension AdjustmentGroup {
 struct AdjustmentPanel: View {
     @Bindable var model: EditorModel
 
+    /// Сколько видно от следующего ползунка в группе «Свет», которая не помещается целиком.
+    private let peek: CGFloat = 22
+
     var body: some View {
         VStack(spacing: 4) {
             PanelHeader(model: model)
-            ScrollView {
-                VStack(spacing: 10) {
-                    if model.group == .hsl {
-                        HSLPanel(model: model)
-                    } else {
-                        ForEach(model.group.sliders) { spec in
-                            AdjustmentSlider(
-                                title: spec.title,
-                                value: $model.adjustments[dynamicMember: spec.keyPath],
-                                range: spec.range,
-                                format: spec.format,
-                                track: spec.track,
-                                onCommit: model.commit
-                            )
-                        }
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 8)
+            // Высоту панели задают группы «Цвет» и HSL: они помещаются целиком. В «Свете»
+            // ползунков больше, он прокручивается, а край следующего ползунка подсказывает,
+            // что ниже есть ещё. Заготовка невидимая и с постоянными значениями.
+            ZStack(alignment: .top) {
+                GroupSliders(group: .color, adjustments: .constant(.neutral), band: .constant(.green), onCommit: {})
+                GroupSliders(group: .hsl, adjustments: .constant(.neutral), band: .constant(.green), onCommit: {})
             }
-            .scrollIndicators(.hidden)
+            .padding(.bottom, peek)
+            .hidden()
+            .accessibilityHidden(true)
+            .overlay(alignment: .top) {
+                ScrollView {
+                    GroupSliders(
+                        group: model.group,
+                        adjustments: $model.adjustments,
+                        band: $model.band,
+                        onCommit: model.commit
+                    )
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicatorsFlash(trigger: model.group)
+            }
         }
+    }
+}
+
+private struct GroupSliders: View {
+    let group: AdjustmentGroup
+    @Binding var adjustments: Adjustments
+    @Binding var band: HueBand
+    let onCommit: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if group == .hsl {
+                HSLPanel(adjustments: $adjustments, band: $band, onCommit: onCommit)
+            } else {
+                ForEach(group.sliders) { spec in
+                    AdjustmentSlider(
+                        title: spec.title,
+                        value: $adjustments[dynamicMember: spec.keyPath],
+                        range: spec.range,
+                        format: spec.format,
+                        track: spec.track,
+                        onCommit: onCommit
+                    )
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
     }
 }
 

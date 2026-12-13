@@ -79,6 +79,10 @@ final class EditorModel {
     }
 
     func load(_ item: PhotosPickerItem) async {
+        await load { try? await item.loadTransferable(type: Data.self) }
+    }
+
+    func load(_ fetchData: () async -> Data?) async {
         guard let renderer else { return }
         loadGeneration += 1
         let generation = loadGeneration
@@ -86,7 +90,7 @@ final class EditorModel {
         defer { if generation == loadGeneration { isLoading = false } }
 
         guard
-            let data = try? await item.loadTransferable(type: Data.self),
+            let data = await fetchData(),
             let loaded = await Task.detached(priority: .userInitiated, operation: { renderer.loadPhoto(from: data) }).value
         else {
             if generation == loadGeneration { errorMessage = "Не получилось открыть это фото." }

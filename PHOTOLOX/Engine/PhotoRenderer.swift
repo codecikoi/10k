@@ -94,9 +94,8 @@ final class PhotoRenderer: Sendable {
         let colorSpace = CGColorSpace(name: CGColorSpace.displayP3)!
         let quality = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]
 
-        if let heic = try? context.heif10Representation(of: output, colorSpace: colorSpace, options: quality) {
-            return EncodedPhoto(data: heic, type: .heic)
-        }
+        // JPEG, а не HEIC: так попросил пользователь. JPEG открывается везде, в том числе на Windows.
+        // Display P3 и EXIF сохраняются, как у камеры iPhone в режиме «Наиболее совместимый».
         guard let jpeg = context.jpegRepresentation(of: output, colorSpace: colorSpace, options: quality) else {
             throw RendererError.encodingFailed
         }

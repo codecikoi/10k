@@ -8,6 +8,9 @@ struct PhotoloxApp: App {
         WindowGroup {
             EditorView(model: model)
                 .preferredColorScheme(.dark)
+                #if DEBUG
+                .task { await DemoLaunch.apply(to: model) }
+                #endif
         }
     }
 }

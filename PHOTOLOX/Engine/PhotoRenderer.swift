@@ -2,6 +2,7 @@ import CoreImage
 import Foundation
 import ImageIO
 import Metal
+import os
 import UniformTypeIdentifiers
 
 struct LoadedPhoto: Sendable {
@@ -76,9 +77,18 @@ enum RendererError: Error {
 final class PhotoRenderer: Sendable {
     static let previewDimension: CGFloat = 2048
 
+    private struct DetailMaskKey: Hashable, Sendable {
+        let mask: ObjectIdentifier
+        let edge: MaskEdge
+        let crop: PixelRect
+    }
+
     private let context: CIContext
     private let develop: DevelopFilter
     private let brushes: BrushRasterizer
+    /// Маска человека для приближенного куска: растягивать её по оригиналу на каждом кадре
+    /// дорого, а пока рисуют, кусок не меняется.
+    private let detailMask = OSAllocatedUnfairLock<(key: DetailMaskKey, image: CIImage)?>(initialState: nil)
 
     init() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw RendererError.metalUnavailable }
@@ -172,7 +182,7 @@ final class PhotoRenderer: Sendable {
         let crop = PixelRect(x: left, y: top, width: right - left, height: bottom - top)
         let geometry = BrushGeometry(frame: size, crop: crop)
 
-        let mask = job.subject.map { MaskEdge(for: job.edit).apply(to: $0.mask.fitted(to: original)) }
+        let mask = job.subject.map { detailSubjectMask($0, edge: MaskEdge(for: job.edit), original: original, geometry: geometry) }
         let image = frame(original, subjectMask: mask, job: job, geometry: geometry)
 
         let rect = geometry.imageRect
@@ -192,6 +202,22 @@ final class PhotoRenderer: Sendable {
             height: CGFloat(crop.height) / size.height
         )
         return DetailImage(image: cgImage, viewport: viewport, rect: shown)
+    }
+
+    private func detailSubjectMask(_ subject: DetectedSubject, edge: MaskEdge, original: CIImage, geometry: BrushGeometry) -> CIImage {
+        let key = DetailMaskKey(mask: ObjectIdentifier(subject.mask.image), edge: edge, crop: geometry.area)
+        if let hit = detailMask.withLock({ $0?.key == key ? $0?.image : nil }) { return hit }
+        let full = edge.apply(to: subject.mask.fitted(to: original))
+        let rect = geometry.imageRect
+        guard
+            let colorSpace = CGColorSpace(name: CGColorSpace.linearGray),
+            let cgImage = context.createCGImage(full, from: rect, format: .Lh, colorSpace: colorSpace)
+        else {
+            return full
+        }
+        let image = CIImage(cgImage: cgImage).transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
+        detailMask.withLock { $0 = (key, image) }
+        return image
     }
 
     /// Кадр для экрана: правки плюс подсветка того, что сейчас выделяют.

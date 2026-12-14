@@ -155,6 +155,9 @@ struct PhotoCanvas: View {
         .onChange(of: model.isDrawing) { _, isDrawing in
             if !isDrawing { touch = nil }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Фото")
+        .accessibilityIdentifier("canvas")
     }
 
     private var layout: CanvasLayout? {

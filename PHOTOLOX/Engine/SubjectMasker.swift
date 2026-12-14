@@ -91,24 +91,73 @@ struct SubjectMask: Sendable {
 }
 
 enum SubjectMasker {
-    /// Сначала маска отдельных людей: она точнее обводит контур и не заливает узкие просветы
-    /// между частями тела, например фон под козырьком кепки у глаза, а край на волосах у неё
-    /// такой же мягкий. Person segmentation — запасной вариант, если та модель недоступна.
-    /// Если людей нет, ищется любой объект на переднем плане.
+    /// «Человек» — всё, что на переднем плане: люди и то, что у них в руках или рядом,
+    /// например машина, на которую облокотились, или ёлка в руках.
+    ///
+    /// Люди — по маске отдельных людей: она точнее обводит контур, не заливает узкие просветы
+    /// (фон под козырьком кепки у глаза) и мягкая на волосах. Person segmentation — запасной
+    /// вариант, если та модель недоступна. Предметы — по маске переднего плана («поднять
+    /// объект»), см. `combined`. Если людей нет, берётся передний план целиком.
     static func detect(in image: CIImage) throws -> SubjectMask? {
         let person = Result { try personInstanceMask(in: image) }
             .flatMapError { _ in Result { try personMask(in: image) } }
-        if case .success(let mask?) = person {
-            return SubjectMask(kind: .person, image: mask)
-        }
         let object = Result { try objectMask(in: image) }
-        if case .success(let mask?) = object {
-            return SubjectMask(kind: .object, image: mask)
-        }
-        if case .failure(let error) = person, case .failure = object {
+        switch (person, object) {
+        case (.success(let people?), .success(let foreground?)):
+            return SubjectMask(kind: .person, image: combined(people: people, foreground: foreground))
+        case (.success(let people?), _):
+            return SubjectMask(kind: .person, image: people)
+        case (_, .success(let foreground?)):
+            return SubjectMask(kind: .object, image: foreground)
+        case (.failure(let error), .failure):
             throw error
+        default:
+            return nil
         }
-        return nil
+    }
+
+    /// Люди плюс то, что передний план добавляет к ним широким куском.
+    ///
+    /// Сам передний план на людях хуже: край у него жёсткий и на пару пикселей шире, на волосах
+    /// остаётся каёмка фона. Поэтому от него берутся только куски, где он заметно увереннее
+    /// маски людей и которые шире нескольких пикселей (морфологическое открытие убирает узкую
+    /// каёмку вокруг людей). Эти куски чуть расширяются, чтобы перекрыть мягкий край человека
+    /// на стыке с предметом, и в них передний план пропускается как есть: иначе на стыке руки
+    /// и ёлки остаётся полупрозрачный шов.
+    static func combined(people: CIImage, foreground: CIImage) -> CIImage {
+        // Обе маски в размере большей: запасная маска людей бывает меньше кадра.
+        let extent = people.extent.width >= foreground.extent.width ? people.extent : foreground.extent
+        let people = resized(people, to: extent)
+        let foreground = resized(foreground, to: extent)
+        let radius = max(2, (max(extent.width, extent.height) / 200).rounded())
+        // 0, где передний план увереннее людей меньше чем на 0.15, и 1 — где на 0.4 и больше.
+        let beyond = people
+            .applyingFilter("CISubtractBlendMode", parameters: [kCIInputBackgroundImageKey: foreground])
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 4, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: 4, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: 4, w: 0),
+                "inputBiasVector": CIVector(x: -0.6, y: -0.6, z: -0.6, w: 0),
+            ])
+            .applyingFilter("CIColorClamp")
+        let gate = beyond.clampedToExtent()
+            .applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: radius])
+            .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: radius])
+            .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: radius + 3])
+            .cropped(to: extent)
+        let objects = foreground.applyingFilter("CIMinimumCompositing", parameters: [kCIInputBackgroundImageKey: gate])
+        return people.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: objects])
+            .cropped(to: extent)
+    }
+
+    private static func resized(_ mask: CIImage, to extent: CGRect) -> CIImage {
+        let source = mask.extent
+        guard source != extent else { return mask }
+        return mask
+            .transformed(by: CGAffineTransform(translationX: -source.minX, y: -source.minY))
+            .transformed(by: CGAffineTransform(scaleX: extent.width / source.width, y: extent.height / source.height))
+            .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
+            .cropped(to: extent)
     }
 
     private static func personInstanceMask(in image: CIImage) throws -> CIImage? {

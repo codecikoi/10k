@@ -120,10 +120,16 @@ final class PhotoRenderer: Sendable {
     }
 
     func detectSubject(in preview: CIImage) throws -> DetectedSubject? {
+        // Маска сводится из нескольких один раз: дальше её растягивают для каждого куска
+        // при приближении и для сохранения.
         guard
-            let mask = try SubjectMasker.detect(in: preview),
-            let fitted = cached(mask.fitted(to: preview), format: .Lh, colorSpace: CGColorSpace.linearGray)
+            let detected = try SubjectMasker.detect(in: preview),
+            let flat = cached(detected.image, format: .Lh, colorSpace: CGColorSpace.linearGray)
         else {
+            return nil
+        }
+        let mask = SubjectMask(kind: detected.kind, image: flat)
+        guard let fitted = cached(mask.fitted(to: preview), format: .Lh, colorSpace: CGColorSpace.linearGray) else {
             return nil
         }
         let previews = MaskEdge.allCases.reduce(into: [MaskEdge: CIImage]()) { previews, edge in

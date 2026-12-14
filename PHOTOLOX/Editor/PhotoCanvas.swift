@@ -165,11 +165,26 @@ struct PhotoCanvas: View {
         return CanvasLayout(container: container, photoSize: photoSize, zoom: zoom, offset: offset)
     }
 
-    /// До 200 % от пикселей оригинала: так видно отдельные волоски на краю маски.
+    /// Сколько пикселей экрана занимает пиксель оригинала при самом сильном приближении.
+    /// 40 — на iPhone это квадратик около 13 точек: видно отдельные пиксели, и кисть ложится
+    /// точно по краю.
+    static let maxPixelMagnification: CGFloat = 40
+
     private var maxZoom: CGFloat {
         guard let layout, let photoSize = model.photoSize, layout.fitted.width > 0 else { return 6 }
         let actualPixels = photoSize.width / (layout.fitted.width * displayScale)
-        return min(max(actualPixels * 2, 4), 16)
+        return max(actualPixels * Self.maxPixelMagnification, 4)
+    }
+
+    /// Пиксель оригинала на экране крупнее пикселя экрана: превью тут уже сплошное мыло.
+    private var isPastActualPixels: Bool {
+        guard let layout, let photoSize = model.photoSize else { return false }
+        return layout.displayed.width * displayScale > photoSize.width
+    }
+
+    /// Длинная сторона оригинала в пикселях.
+    private var photoLongSide: CGFloat {
+        model.photoSize.map { max($0.width, $0.height) } ?? 1
     }
 
     // MARK: - Приближение
@@ -178,6 +193,7 @@ struct PhotoCanvas: View {
         MagnifyGesture()
             .onChanged { value in
                 if transformStart == nil {
+                    hideOriginal()
                     dragStart = nil
                     transformStart = TransformStart(zoom: zoom, offset: offset, anchor: value.startLocation)
                 }
@@ -191,6 +207,9 @@ struct PhotoCanvas: View {
     private var pan: some Gesture {
         DragGesture(minimumDistance: 10)
             .onChanged { value in
+                // Палец поехал — значит, это сдвиг, а не удержание. Само удержание при этом
+                // не срывается, так что оригинал убирается здесь.
+                hideOriginal()
                 guard zoom > 1, transformStart == nil, let layout else { return }
                 let start = dragStart ?? DragStart(offset: offset, translation: value.translation)
                 dragStart = start
@@ -198,6 +217,7 @@ struct PhotoCanvas: View {
                     width: start.offset.width + value.translation.width - start.translation.width,
                     height: start.offset.height + value.translation.height - start.translation.height
                 ), zoom: zoom)
+                reportLiveViewport()
             }
             .onEnded { _ in
                 guard dragStart != nil else { return }
@@ -229,6 +249,7 @@ struct PhotoCanvas: View {
             width: centroid.x - center.x - anchorX * newZoom,
             height: centroid.y - center.y - anchorY * newZoom
         ), zoom: newZoom)
+        reportLiveViewport()
     }
 
     private func finishTransform() {
@@ -257,6 +278,14 @@ struct PhotoCanvas: View {
         model.viewport = layout.viewport(displayScale: displayScale, previewWidth: model.previewWidth)
     }
 
+    /// Во время жеста резкий кусок обычно ждёт, пока палец отпустят: под ним видно превью.
+    /// Дальше 1:1 превью уже не годится, и кусок перерисовывается прямо на ходу. Он маленький
+    /// в пикселях оригинала, так что это быстро; модель рисует только последний.
+    private func reportLiveViewport() {
+        guard isPastActualPixels else { return }
+        reportViewport()
+    }
+
     // MARK: - Рисование
 
     private func draw(_ phase: CanvasTouchView.DrawPhase, at point: CGPoint) {
@@ -265,7 +294,8 @@ struct PhotoCanvas: View {
         case .began:
             touch = point
             lastStrokePoint = point
-            let radius = model.brush.size / 2 / max(layout.displayed.width, layout.displayed.height)
+            // Не тоньше пикселя оригинала: более тонкий мазок в сохранённом фото почти не виден.
+            let radius = max(model.brush.size / 2 / max(layout.displayed.width, layout.displayed.height), 0.5 / photoLongSide)
             model.beginStroke(at: layout.normalized(point), radius: radius)
         case .moved:
             touch = point
@@ -298,7 +328,7 @@ struct PhotoCanvas: View {
             detail: zoom > 1 ? model.detail : nil,
             displayed: layout.displayed,
             point: point,
-            brushDiameter: model.brush.size
+            brushDiameter: max(model.brush.size, max(layout.displayed.width, layout.displayed.height) / photoLongSide)
         )
         .offset(x: x, y: margin)
         .allowsHitTesting(false)
@@ -315,6 +345,12 @@ struct PhotoCanvas: View {
             guard !Task.isCancelled else { return }
             model.showsOriginal = true
         }
+    }
+
+    private func hideOriginal() {
+        pressTask?.cancel()
+        pressTask = nil
+        if model.showsOriginal { model.showsOriginal = false }
     }
 
     #if DEBUG

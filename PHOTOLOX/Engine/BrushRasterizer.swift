@@ -91,6 +91,16 @@ final class BrushRasterizer: Sendable {
         }
 
         mutating func insert(_ bounds: BrushBounds, for key: Key) {
+            // Приближенный кусок меняется с каждым сдвигом, и к старым кускам почти не
+            // возвращаются. Хранятся маски только последнего куска: иначе при сдвиге кэш
+            // забивается ими и вытесняет маски превью.
+            if key.geometry.crop != nil {
+                let stale = order.filter { $0.geometry.crop != nil && $0.geometry != key.geometry }
+                for old in stale {
+                    byteCount -= entries.removeValue(forKey: old)?.byteCount ?? 0
+                }
+                if !stale.isEmpty { order.removeAll { $0.geometry.crop != nil && $0.geometry != key.geometry } }
+            }
             if let old = entries.updateValue(bounds, forKey: key) {
                 byteCount -= old.byteCount
             } else {
@@ -168,26 +178,40 @@ final class BrushRasterizer: Sendable {
         return BrushBounds(lower: lower.cropped(to: rect), upper: upper?.cropped(to: rect))
     }
 
+    /// Размытие сильнее этого не нужно рисовать в полном масштабе: см. `rasterize`.
+    private static let maxSigma: Double = 24
+
     /// Мазки одного вида в маску куска `geometry.area`: белое — закрашено. Мягкая кисть —
     /// тот же мазок поуже, размытый по Гауссу.
     ///
     /// Рисуется и размывается только прямоугольник вокруг мазков: пока ведут пальцем, мазок
     /// перерисовывается на каждом кадре, и холст размером со всё фото здесь главная трата.
+    ///
+    /// Широкий мягкий мазок рисуется в уменьшенном масштабе и потом растягивается: размытие
+    /// всё равно стирает мелкие детали. Иначе при сильном приближении мазок, нарисованный
+    /// издалека, растягивается в десятки тысяч пикселей вместе с запасом под размытие.
     private func rasterize(_ strokes: ArraySlice<BrushStroke>, soft: Bool, in geometry: BrushGeometry) -> CIImage {
-        let area = geometry.area
         let black = CIImage(color: .black).cropped(to: geometry.imageRect)
         let longSide = Double(max(geometry.frameWidth, geometry.frameHeight))
         let maxRadius = (strokes.map(\.radius).max() ?? 0) * longSide
-        let sigma = soft ? maxRadius * 0.3 : 0
+        let fullSigma = soft ? maxRadius * 0.3 : 0
+        let scale = fullSigma > Self.maxSigma ? Self.maxSigma / fullSigma : 1
+        let sigma = fullSigma * scale
         let pad = Int((sigma * 3).rounded(.up)) + 2
 
-        let frameWidth = Double(geometry.frameWidth)
-        let frameHeight = Double(geometry.frameHeight)
+        // Дальше всё в пикселях уменьшенного холста.
+        let frameWidth = Double(geometry.frameWidth) * scale
+        let frameHeight = Double(geometry.frameHeight) * scale
+        let area = geometry.area
+        let areaLeft = Int((Double(area.x) * scale).rounded(.down))
+        let areaTop = Int((Double(area.y) * scale).rounded(.down))
+        let areaRight = Int((Double(area.x + area.width) * scale).rounded(.up))
+        let areaBottom = Int((Double(area.y + area.height) * scale).rounded(.up))
         var paths: [(radius: Double, points: [CGPoint])] = []
         var minX = Double.infinity, minY = Double.infinity
         var maxX = -Double.infinity, maxY = -Double.infinity
         for stroke in strokes where !stroke.points.isEmpty {
-            let radius = stroke.radius * longSide * (soft ? 0.7 : 1)
+            let radius = stroke.radius * longSide * scale * (soft ? 0.7 : 1)
             let points = stroke.points.map { CGPoint(x: $0.x * frameWidth, y: $0.y * frameHeight) }
             for point in points {
                 minX = min(minX, point.x - radius)
@@ -201,10 +225,10 @@ final class BrushRasterizer: Sendable {
 
         // Запас под размытие и с внешней стороны куска: тогда у его краёв мягкий мазок
         // размывается так же, как в середине.
-        let left = max(Int((minX - Double(pad)).rounded(.down)), area.x - pad)
-        let top = max(Int((minY - Double(pad)).rounded(.down)), area.y - pad)
-        let right = min(Int((maxX + Double(pad)).rounded(.up)), area.x + area.width + pad)
-        let bottom = min(Int((maxY + Double(pad)).rounded(.up)), area.y + area.height + pad)
+        let left = max(Int((minX - Double(pad)).rounded(.down)), areaLeft - pad)
+        let top = max(Int((minY - Double(pad)).rounded(.down)), areaTop - pad)
+        let right = min(Int((maxX + Double(pad)).rounded(.up)), areaRight + pad)
+        let bottom = min(Int((maxY + Double(pad)).rounded(.up)), areaBottom + pad)
         guard right > left, bottom > top else { return black }
         let width = right - left
         let height = bottom - top
@@ -242,11 +266,16 @@ final class BrushRasterizer: Sendable {
 
         guard let image = canvas.makeImage() else { return black }
         var layer = CIImage(cgImage: image)
-            .transformed(by: CGAffineTransform(translationX: CGFloat(left), y: CGFloat(geometry.frameHeight - bottom)))
         if sigma > 0.5 {
             layer = layer.applyingGaussianBlur(sigma: sigma).cropped(to: layer.extent)
         }
-        return layer.composited(over: black).cropped(to: geometry.imageRect)
+        // Из холста (начало внизу слева) на место в кадре, в полный масштаб.
+        let placement = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)
+            .concatenating(CGAffineTransform(
+                translationX: Double(left) / scale,
+                y: Double(geometry.frameHeight) - Double(bottom) / scale
+            ))
+        return layer.transformed(by: placement).composited(over: black).cropped(to: geometry.imageRect)
     }
 
     private func flatten(_ bounds: BrushBounds, in geometry: BrushGeometry) -> BrushBounds {

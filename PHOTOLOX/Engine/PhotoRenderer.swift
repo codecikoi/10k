@@ -171,44 +171,89 @@ final class PhotoRenderer: Sendable {
     }
 
     /// Приближенный кусок из оригинала, в размер экрана. Маски строятся только для этого куска.
+    ///
+    /// Дальше 1:1 кусок считается сразу в пикселях экрана, как будто фото во столько же раз
+    /// больше: само фото растягивается плавно, а маски мазков рисуются в этом масштабе. Так край
+    /// кисти остаётся чётким, даже когда пиксель фото занимает на экране десятки точек.
     private func detail(_ viewport: Viewport, job: RenderJob, colorSpace: CGColorSpace) -> DetailImage? {
         let original = job.photo.original
         let size = original.extent.size
-        let left = max(0, Int((viewport.rect.minX * size.width).rounded(.down)))
-        let top = max(0, Int((viewport.rect.minY * size.height).rounded(.down)))
-        let right = min(Int(size.width), Int((viewport.rect.maxX * size.width).rounded(.up)))
-        let bottom = min(Int(size.height), Int((viewport.rect.maxY * size.height).rounded(.up)))
+        guard viewport.rect.width > 0, viewport.rect.height > 0 else { return nil }
+        // Пикселей экрана на пиксель оригинала.
+        let density = viewport.pixelSize.width / (viewport.rect.width * size.width)
+        let magnifies = density > 1
+        let frameSize = magnifies
+            ? CGSize(width: (size.width * density).rounded(), height: (size.height * density).rounded())
+            : size
+        let left = max(0, Int((viewport.rect.minX * frameSize.width).rounded(.down)))
+        let top = max(0, Int((viewport.rect.minY * frameSize.height).rounded(.down)))
+        let right = min(Int(frameSize.width), Int((viewport.rect.maxX * frameSize.width).rounded(.up)))
+        let bottom = min(Int(frameSize.height), Int((viewport.rect.maxY * frameSize.height).rounded(.up)))
         guard right > left, bottom > top else { return nil }
         let crop = PixelRect(x: left, y: top, width: right - left, height: bottom - top)
-        let geometry = BrushGeometry(frame: size, crop: crop)
-
-        let mask = job.subject.map { detailSubjectMask($0, edge: MaskEdge(for: job.edit), original: original, geometry: geometry) }
-        let image = frame(original, subjectMask: mask, job: job, geometry: geometry)
-
+        let geometry = BrushGeometry(frame: frameSize, crop: crop)
         let rect = geometry.imageRect
-        let scale = viewport.pixelSize.width / rect.width
+
+        let source: CIImage
+        var mask: CIImage?
+        if magnifies {
+            let scaleX = frameSize.width / size.width
+            let scaleY = frameSize.height / size.height
+            let scale = CGAffineTransform(scaleX: scaleX, y: scaleY)
+            source = original.clampedToExtent().transformed(by: scale).cropped(to: rect)
+            // Маска человека — в пикселях оригинала, как при сохранении, и растягивается вместе
+            // с фото. Пиксель запаса с каждой стороны нужен для плавной растяжки у краёв.
+            let pixelLeft = max(0, Int((Double(left) / scaleX).rounded(.down)) - 1)
+            let pixelTop = max(0, Int((Double(top) / scaleY).rounded(.down)) - 1)
+            let pixelRight = min(Int(size.width), Int((Double(right) / scaleX).rounded(.up)) + 1)
+            let pixelBottom = min(Int(size.height), Int((Double(bottom) / scaleY).rounded(.up)) + 1)
+            let pixels = PixelRect(x: pixelLeft, y: pixelTop, width: pixelRight - pixelLeft, height: pixelBottom - pixelTop)
+            mask = job.subject.map {
+                detailSubjectMask($0, edge: MaskEdge(for: job.edit), original: original, crop: pixels)
+                    .clampedToExtent()
+                    .transformed(by: scale)
+                    .cropped(to: rect)
+            }
+        } else {
+            source = original
+            mask = job.subject.map { detailSubjectMask($0, edge: MaskEdge(for: job.edit), original: original, crop: crop) }
+        }
+        let image = frame(source, subjectMask: mask, job: job, geometry: geometry)
+
         let moved = image.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
-        let scaled = scale < 1
-            ? moved.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1])
-            : moved.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        let output = CGRect(x: 0, y: 0, width: (rect.width * scale).rounded(), height: (rect.height * scale).rounded())
-        guard let cgImage = context.createCGImage(scaled, from: output, format: .RGBA8, colorSpace: colorSpace) else {
+        let output = magnifies
+            ? moved
+            : moved.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: density, kCIInputAspectRatioKey: 1])
+        let outputScale = magnifies ? 1 : density
+        let outputRect = CGRect(
+            x: 0,
+            y: 0,
+            width: max(1, (rect.width * outputScale).rounded()),
+            height: max(1, (rect.height * outputScale).rounded())
+        )
+        guard let cgImage = context.createCGImage(output, from: outputRect, format: .RGBA8, colorSpace: colorSpace) else {
             return nil
         }
         let shown = CGRect(
-            x: CGFloat(crop.x) / size.width,
-            y: CGFloat(crop.y) / size.height,
-            width: CGFloat(crop.width) / size.width,
-            height: CGFloat(crop.height) / size.height
+            x: CGFloat(crop.x) / frameSize.width,
+            y: CGFloat(crop.y) / frameSize.height,
+            width: CGFloat(crop.width) / frameSize.width,
+            height: CGFloat(crop.height) / frameSize.height
         )
         return DetailImage(image: cgImage, viewport: viewport, rect: shown)
     }
 
-    private func detailSubjectMask(_ subject: DetectedSubject, edge: MaskEdge, original: CIImage, geometry: BrushGeometry) -> CIImage {
-        let key = DetailMaskKey(mask: ObjectIdentifier(subject.mask.image), edge: edge, crop: geometry.area)
+    /// Маска человека для куска оригинала `crop` (в его пикселях, отсчёт сверху).
+    private func detailSubjectMask(_ subject: DetectedSubject, edge: MaskEdge, original: CIImage, crop: PixelRect) -> CIImage {
+        let key = DetailMaskKey(mask: ObjectIdentifier(subject.mask.image), edge: edge, crop: crop)
         if let hit = detailMask.withLock({ $0?.key == key ? $0?.image : nil }) { return hit }
         let full = edge.apply(to: subject.mask.fitted(to: original))
-        let rect = geometry.imageRect
+        let rect = CGRect(
+            x: crop.x,
+            y: Int(original.extent.height) - crop.y - crop.height,
+            width: crop.width,
+            height: crop.height
+        )
         guard
             let colorSpace = CGColorSpace(name: CGColorSpace.linearGray),
             let cgImage = context.createCGImage(full, from: rect, format: .Lh, colorSpace: colorSpace)

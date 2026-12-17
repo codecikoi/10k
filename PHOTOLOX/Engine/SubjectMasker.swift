@@ -183,6 +183,13 @@ enum SubjectMasker {
     }
 
     private static func objectMask(in image: CIImage) throws -> CIImage? {
+        if let mask = try foregroundMask(in: image) {
+            return mask
+        }
+        return try salientObjectMask(in: image)
+    }
+
+    private static func foregroundMask(in image: CIImage) throws -> CIImage? {
         let request = VNGenerateForegroundInstanceMaskRequest()
         let handler = VNImageRequestHandler(ciImage: image, options: [:])
         try handler.perform([request])
@@ -191,6 +198,37 @@ enum SubjectMasker {
         }
         let buffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler)
         return CIImage(cvPixelBuffer: buffer, options: [.colorSpace: NSNull()])
+    }
+
+    /// Запасной поиск, когда передний план по всему кадру пуст.
+    ///
+    /// Модель переднего плана пропускает предмет, который занимает небольшую часть кадра или
+    /// сливается с фоном: у тестера так вышло с белой машиной у тёмной стены. Объект в рамке
+    /// заметности (objectness saliency) она при этом находит, если ей показать только эту рамку
+    /// с запасом по краям. Найденные куски возвращаются на своё место в кадре.
+    private static func salientObjectMask(in image: CIImage) throws -> CIImage? {
+        let request = VNGenerateObjectnessBasedSaliencyImageRequest()
+        try VNImageRequestHandler(ciImage: image, options: [:]).perform([request])
+        let extent = image.extent
+        var found: CIImage?
+        for object in (request.results?.first?.salientObjects ?? []).prefix(3) {
+            let normalized = object.boundingBox
+            let box = CGRect(
+                x: extent.minX + normalized.minX * extent.width,
+                y: extent.minY + normalized.minY * extent.height,
+                width: normalized.width * extent.width,
+                height: normalized.height * extent.height
+            )
+            let crop = box.insetBy(dx: -box.width / 4, dy: -box.height / 4).intersection(extent).integral
+            // Рамка почти во весь кадр ничего не даст: весь кадр уже проверен.
+            guard crop.width * crop.height < extent.width * extent.height * 0.8 else { continue }
+            let part = image.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+            guard let mask = try foregroundMask(in: part) else { continue }
+            let placed = mask.transformed(by: CGAffineTransform(translationX: crop.minX, y: crop.minY))
+            found = found.map { placed.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $0]) } ?? placed
+        }
+        guard let found else { return nil }
+        return found.composited(over: CIImage(color: .black).cropped(to: extent)).cropped(to: extent)
     }
 
     private static func coverage(of buffer: CVPixelBuffer) -> Double {

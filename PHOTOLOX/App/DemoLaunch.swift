@@ -13,6 +13,9 @@ import Foundation
 /// - `-demoSaturation -100` — насыщенность текущих ползунков.
 /// - `-demoApply` — применить область.
 /// - `-demoZoom 6 -demoFocus 0.5,0.4` — приближение к точке, `-demoTouch 0.5,0.4` — лупа.
+/// - `-demoRegion background` — выбрать фон, `-demoExposure -2` — экспозиция выбранного.
+/// - `-demoCurve 0,0;0.25,0.18;1,1` — точки кривой, `-demoCurveChannel red` — её канал,
+///   `-demoOpenCurve` — открыть график кривой.
 ///
 /// В Release этого кода нет.
 enum DemoLaunch {
@@ -57,6 +60,24 @@ enum DemoLaunch {
         if let tab = argument("-demoTab").flatMap(group(named:)) {
             model.group = tab
             model.isBrushTab = false
+        }
+        if argument("-demoRegion") == "background" {
+            model.region = .background
+        }
+        if let exposure = argument("-demoExposure").flatMap(Double.init) {
+            model.adjustments.exposure = exposure
+            model.commit()
+        }
+        if let curve = argument("-demoCurve").map(points) {
+            let channel = argument("-demoCurveChannel").flatMap { name in CurveChannel.allCases.first { "\($0)" == name } } ?? .rgb
+            model.adjustments.curve[channel] = curve.map { CurvePoint(x: $0.x, y: $0.y) }
+            model.curveChannel = channel
+            model.commit()
+        }
+        if ProcessInfo.processInfo.arguments.contains("-demoOpenCurve") {
+            let channel = model.curveChannel
+            model.openCurve()
+            model.curveChannel = channel
         }
         if let saturation = argument("-demoSaturation").flatMap(Double.init) {
             model.adjustments.saturation = saturation

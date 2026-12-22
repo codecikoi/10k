@@ -50,7 +50,11 @@ private struct Workspace: View {
                     ToolHeader(model: model)
                 }
                 AdjustmentPanel(model: model)
-                GroupTabs(model: model)
+                if model.isCurveOpen {
+                    CurveChannelBar(model: model)
+                } else {
+                    GroupTabs(model: model)
+                }
             }
             .padding(.top, 14)
             .background(Palette.panel.ignoresSafeArea(edges: .bottom))

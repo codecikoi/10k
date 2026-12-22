@@ -47,8 +47,15 @@ final class EditorModel {
     var errorMessage: String?
 
     private(set) var tool: Tool = .adjust {
-        didSet { if tool != oldValue { requestRender() } }
+        didSet {
+            guard tool != oldValue else { return }
+            isCurveOpen = false
+            requestRender()
+        }
     }
+    /// Вместо ползунков «Света» открыт график кривой.
+    private(set) var isCurveOpen = false
+    var curveChannel: CurveChannel = .rgb
     /// Область, которую сейчас рисуют. В `edit` попадает только по «Применить».
     private(set) var draft: AreaEdit? {
         didSet { if draft != oldValue { requestRender() } }
@@ -203,6 +210,7 @@ final class EditorModel {
         viewport = nil
         region = .photo
         showsMask = false
+        isCurveOpen = false
         undoStack.removeAll()
         redoStack.removeAll()
         committedEdit = Edit()
@@ -377,6 +385,25 @@ final class EditorModel {
 
     func resetGroup() {
         adjustments = adjustments.resetting(group)
+        commit()
+    }
+
+    // MARK: - Кривая
+
+    /// Кривая открывается на общей RGB: изменённые каналы отмечены точкой под кружком.
+    func openCurve() {
+        group = .light
+        curveChannel = .rgb
+        isCurveOpen = true
+    }
+
+    func closeCurve() {
+        isCurveOpen = false
+    }
+
+    /// «Сбросить» в кривой: только открытый канал.
+    func resetCurveChannel() {
+        adjustments.curve[curveChannel] = ToneCurve.line
         commit()
     }
 

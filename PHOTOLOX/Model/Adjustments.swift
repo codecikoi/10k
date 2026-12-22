@@ -47,6 +47,8 @@ struct Adjustments: Equatable, Codable, Sendable {
     var vibrance = 0.0
     var saturation = 0.0
     var bands = Array(repeating: BandAdjustment(), count: HueBand.allCases.count)
+    /// Кривые света, в группе «Свет».
+    var curve = ToneCurve()
 
     static let neutral = Adjustments()
 
@@ -71,6 +73,7 @@ struct Adjustments: Equatable, Codable, Sendable {
             result.shadows = 0
             result.whites = 0
             result.blacks = 0
+            result.curve = ToneCurve()
         case .color:
             result.temperature = 0
             result.tint = 0

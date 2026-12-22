@@ -71,8 +71,21 @@ struct DevelopFilter: @unchecked Sendable {
     }
 
     func apply(_ adjustments: Adjustments, to image: CIImage) -> CIImage {
-        guard !adjustments.isNeutral else { return image }
-        return apply(DevelopParameters(adjustments), to: image)
+        var tone = adjustments
+        tone.curve = ToneCurve()
+        let developed = tone.isNeutral ? image : apply(DevelopParameters(tone), to: image)
+        return adjustments.curve.isNeutral ? developed : DevelopFilter.apply(adjustments.curve, to: developed)
+    }
+
+    /// Кривые идут после остальных настроек, как в Lightroom, и считаются в Display P3 с гаммой:
+    /// в нём фото с iPhone помещается целиком, и насыщенные цвета не обрезаются до sRGB.
+    static func apply(_ curve: ToneCurve, to image: CIImage) -> CIImage {
+        let data = curve.table().withUnsafeBufferPointer { Data(buffer: $0) }
+        return image.applyingFilter("CIColorCurves", parameters: [
+            "inputCurvesData": data,
+            "inputCurvesDomain": CIVector(x: 0, y: 1),
+            "inputColorSpace": CGColorSpace(name: CGColorSpace.displayP3)!,
+        ])
     }
 
     func apply(_ parameters: DevelopParameters, to image: CIImage) -> CIImage {

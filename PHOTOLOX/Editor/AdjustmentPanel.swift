@@ -55,20 +55,26 @@ struct AdjustmentPanel: View {
             .hidden()
             .accessibilityHidden(true)
             .overlay(alignment: .top) {
-                ScrollView {
-                    if model.showsBrushControls {
-                        BrushControls(model: model)
-                    } else {
-                        GroupSliders(
-                            group: model.group,
-                            adjustments: $model.adjustments,
-                            band: $model.band,
-                            onCommit: model.commit
-                        )
+                if model.isCurveOpen {
+                    CurveGraph(curve: $model.adjustments.curve, channel: model.curveChannel, onCommit: model.commit)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
+                } else {
+                    ScrollView {
+                        if model.showsBrushControls {
+                            BrushControls(model: model)
+                        } else {
+                            GroupSliders(
+                                group: model.group,
+                                adjustments: $model.adjustments,
+                                band: $model.band,
+                                onCommit: model.commit
+                            )
+                        }
                     }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicatorsFlash(trigger: model.group)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicatorsFlash(trigger: model.group)
             }
         }
     }
@@ -106,7 +112,7 @@ private struct PanelHeader: View {
     let model: EditorModel
 
     var body: some View {
-        HStack {
+        HStack(spacing: 14) {
             Text(title)
                 .font(.subheadline.weight(.semibold))
             Spacer()
@@ -115,7 +121,15 @@ private struct PanelHeader: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .disabled(model.brushMask.isEmpty)
+            } else if model.isCurveOpen {
+                Button("Сбросить", action: model.resetCurveChannel)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .disabled(model.adjustments.curve.isNeutral(model.curveChannel))
             } else {
+                if model.group == .light {
+                    CurveButton(isEdited: !model.adjustments.curve.isNeutral, action: model.openCurve)
+                }
                 Button("Сбросить", action: model.resetGroup)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -128,6 +142,7 @@ private struct PanelHeader: View {
 
     private var title: String {
         if model.showsBrushControls { return "Кисть" }
+        if model.isCurveOpen { return "Кривая · \(model.curveChannel.title)" }
         return model.group == .hsl ? "HSL · \(model.band.title)" : model.group.title
     }
 }
